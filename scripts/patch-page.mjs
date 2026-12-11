@@ -59,6 +59,11 @@ rep('cal area', "function calArea(dc){ return /^(DH|SG|DHT)$/.test(dc)?'S':/^(GS
   "function calArea(dc){ return /^(SBX|SX|SBXT|SXT)$/.test(dc)?'S':/^(PGS|PSL|PT)$/.test(dc)?'T':''; }");
 rep('cal race kind', "var k=r.disc==='DHT'?'T':/Q$/.test(r.disc)?'Q':'R';", "var k=/Q$/.test(r.disc)?'Q':'R';");
 
+// monday «Art» extended for FS Speed: Kurskalkulation (SBA) as its own kind next to the alpine ones
+rep('kind kurskalkulation', "  {k:'div',a:'DIV',n:'Weitere',s:'Weitere'}\n];", "  {k:'kk',a:'KK',n:'Kurskalkulation',s:'Kurskalkulation'},\n  {k:'div',a:'DIV',n:'Weitere',s:'Weitere'}\n];");
+rep('kind plural', "div:['Weitere','Weitere']};", "kk:['Kurskalkulation','Kurskalkulationen'],div:['Weitere','Weitere']};");
+rep('kind from monday', "var RART={'Kurssetzung':'ks',", "var RART={'Kurskalkulation':'kk','Kurssetzung':'ks',");
+
 // ── monday: own RVD board, «Sport Science Support» filtered to Freestyle Speed ──
 rep('rvd board', "'18434554343'", `'${BOARD_RVD}'`, 1);
 rep('rvd board (num)', /18434554343/g, BOARD_RVD, 1);
