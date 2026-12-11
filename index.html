@@ -2483,6 +2483,7 @@ var KINDS=[
   {k:'gps',a:'GPS',n:'GPS- und Trainingsbericht',s:'GPS-Bericht'},
   {k:'vid',a:'VID',n:'Video',s:'Video'},
   {k:'met',a:'MET',n:'Meteo',s:'Meteo'},
+  {k:'kk',a:'KK',n:'Kurskalkulation',s:'Kurskalkulation'},
   {k:'div',a:'DIV',n:'Weitere',s:'Weitere'}
 ];
 var KIND={}; KINDS.forEach(function(x){KIND[x.k]=x;});
@@ -3102,7 +3103,7 @@ function kpis(list,noLead){ /* noLead: «Als Nächstes» steht schon darüber, d
     tail)+
     '</section>';
 }
-var KPL={res:['Resultat','Resultate'],ks:['Kurssetzung','Kurssetzungen'],gtg:['Gate-to-Gate','Gate-to-Gate'],sek:['Sektoranalyse','Sektoranalysen'],gps:['GPS-Bericht','GPS-Berichte'],vid:['Video','Videos'],met:['Meteo','Meteo'],div:['Weitere','Weitere']};
+var KPL={res:['Resultat','Resultate'],ks:['Kurssetzung','Kurssetzungen'],gtg:['Gate-to-Gate','Gate-to-Gate'],sek:['Sektoranalyse','Sektoranalysen'],gps:['GPS-Bericht','GPS-Berichte'],vid:['Video','Videos'],met:['Meteo','Meteo'],kk:['Kurskalkulation','Kurskalkulationen'],div:['Weitere','Weitere']};
 function kpl(k,n){ var x=KPL[k]; return x?x[n===1?0:1]:k; }
 
 /* ───── monday: Athlet:innen am Start und Stand der Analysen ───── */
@@ -4741,7 +4742,7 @@ function liveStaffOf(ev){
   return null;
 }
 /* Board «RVD Sync»: Inhalte zu einem Event (Unterelemente) – Dossier-ID oder Name, Geschlecht und Datum ordnen sie dem Event zu */
-var RART={'Kurssetzung':'ks','Gate-to-Gate':'gtg','Video':'vid','GPS-Bericht':'gps','Meteo':'met','Resultate':'res','Sonstiges':'div'};
+var RART={'Kurskalkulation':'kk','Kurssetzung':'ks','Gate-to-Gate':'gtg','Video':'vid','GPS-Bericht':'gps','Meteo':'met','Resultate':'res','Sonstiges':'div'};
 var RIMG={png:1,jpg:1,jpeg:1,webp:1,gif:1};
 var LDISC={'Super-G':'SG','Abfahrt':'DH','Riesenslalom':'GS','Slalom':'SL'};
 var RDISC={'DH-Training':'DHT'};
