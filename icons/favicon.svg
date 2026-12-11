@@ -1,7 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#DA291C"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2a3242"/>
+      <stop offset="1" stop-color="#11151c"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
   <path d="M18 9 H39 L48 18 V53 a3 3 0 0 1 -3 3 H18 a3 3 0 0 1 -3 -3 V12 a3 3 0 0 1 3 -3Z" fill="#fff"/>
   <path d="M39 9 V16 a2 2 0 0 0 2 2 H48Z" fill="#C9D0DA"/>
-  <path d="M18 46 L26 33 L30 38 L36 28 L45 46Z" fill="#14181f"/>
-  <circle cx="36" cy="21" r="3.5" fill="#DA291C"/>
+  <rect x="20" y="14" width="13" height="2.2" rx="1.1" fill="#2a3242"/>
+  <rect x="20" y="18" width="8" height="1.6" rx="0.8" fill="#9aa3b2"/>
+  <circle cx="39" cy="24" r="2.8" fill="#E2001A"/>
+  <path d="M18 29 L20.5 29 C22.5 29 23.2 33 25.2 33 C27.2 33 27.6 31 29.6 31 C31.6 31 32 35 34 35 L36.5 35 L39.5 31.8 L40 34.5 L45 38.5 V43 H18 Z" fill="#14181f"/>
+  <rect x="20" y="47" width="7" height="2.2" rx="1.1" fill="#E2001A"/>
+  <rect x="28.5" y="47" width="5" height="2.2" rx="1.1" fill="#F29300"/>
+  <rect x="38" y="44" width="21" height="12.5" rx="3.5" fill="#E2001A" stroke="#fff" stroke-width="1.6"/>
+  <text x="48.5" y="54" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="9.5" fill="#fff">FS</text>
 </svg>

@@ -73,10 +73,11 @@ const DISCS = [['Snowboard Cross Team', 'SBXT'], ['Ski Cross Team', 'SXT'], ['Te
   ['Snowboard Cross', 'SBX'], ['Ski Cross', 'SX'], ['Parallel Giant Slalom', 'PGS'], ['Parallel Slalom', 'PSL'], ['Giant Slalom', 'PGS'], ['Slalom', 'PSL'],
   ['\\bSBX\\b', 'SBX'], ['\\bSX\\b', 'SX'], ['\\bPGS\\b', 'PGS'], ['\\bPSL\\b', 'PSL']];
 const discOf = t => (DISCS.find(x => new RegExp(x[0], 'i').test(t)) || [])[1] || '';
-// FIS sectors: calendar path and the disciplines we follow
+// FIS sectors: calendar path, calendar filters and the disciplines we follow.
+// Only Snowboard Alpine (PGS, PSL), Snowboard Cross and Ski Cross – no halfpipe, slopestyle, big air, moguls, aerials.
 const SECTORS = [
-  { sec: 'SB', path: 'snowboard', discs: ['SBX', 'PGS', 'PSL', 'SBXT', 'PT'] },
-  { sec: 'FS', path: 'freestyle-freeski', discs: ['SX', 'SXT'] },
+  { sec: 'SB', path: 'snowboard', cal: ['SBX', 'PGS', 'PSL'], discs: ['SBX', 'PGS', 'PSL', 'SBXT', 'PT'] },
+  { sec: 'FS', path: 'freestyle-freeski/freeski', cal: ['SX'], discs: ['SX', 'SXT'] },
 ];
 async function calEvent(eid, season, sec) {
   const eh = await (await fetch(`https://www.fis-ski.com/DB/general/event-details.html?sectorcode=${sec.sec}&eventid=${eid}&seasoncode=${season}`, { headers: UA })).text();
@@ -101,9 +102,16 @@ async function calEvent(eid, season, sec) {
 }
 async function calSync(test) {
   const now = new Date(), season = now.getUTCMonth() >= 6 ? now.getUTCFullYear() + 1 : now.getUTCFullYear(), evs = [];
+  const calIds = async (sec, cat, dc) => {
+    const html = await (await fetch(`https://www.fis-ski.com/DB/${sec.path}/calendar-results.html?eventselection=&place=&sectorcode=${sec.sec}&seasoncode=${season}&categorycode=${cat}&disciplinecode=${dc}&gendercode=&racedate=&racecodex=&nationcode=&seasonmonth=X-${season}&saveselection=-1&seasonselection=`, { headers: UA })).text();
+    return [...new Set([...html.matchAll(/eventid=(\d+)/g)].map(x => x[1]))];
+  };
   for (const sec of SECTORS) for (const cat of ['WC', 'WSC', 'OWG']) {
-    const html = await (await fetch(`https://www.fis-ski.com/DB/${sec.path}/calendar-results.html?eventselection=&place=&sectorcode=${sec.sec}&seasoncode=${season}&categorycode=${cat}&disciplinecode=&gendercode=&racedate=&racecodex=&nationcode=&seasonmonth=X-${season}&saveselection=-1&seasonselection=`, { headers: UA })).text();
-    const ids = [...new Set([...html.matchAll(/eventid=(\d+)/g)].map(x => x[1]))];
+    // calendar filtered by discipline (fewer event pages to read); events without our disciplines are dropped in calEvent
+    let ids = [];
+    for (const dc of sec.cal) { await sleep(400); ids.push(...await calIds(sec, cat, dc)); }
+    ids = [...new Set(ids)];
+    if (!ids.length && cat === 'WC') { console.log('FIS-Kalender ' + sec.sec + ': Filter nach Disziplin ergab nichts, lese ungefiltert'); ids = await calIds(sec, cat, ''); }
     for (const eid of (test ? ids.slice(0, 3) : ids)) {
       if (evs.some(e => e.eid === +eid && e.sec === sec.sec)) continue;
       await sleep(700);
@@ -185,7 +193,7 @@ async function fisSync(rvdItems, cal) {
 let cal = null; try { cal = JSON.parse(fs.readFileSync('data/cal.json', 'utf8')); } catch (e) {}
 if (!TEST) {
   try {
-    if (!cal || Date.now() - Date.parse(cal.at) > 20 * 3600e3) {
+    if (!cal || Date.now() - Date.parse(cal.at) > 20 * 3600e3 || (!cal.evs.some(e => e.sec === 'FS') && Date.now() - Date.parse(cal.at) > 3600e3)) {
       if (await robotsOk('/DB/')) {
         const c = await calSync(false), nr = c.evs.reduce((n, e) => n + e.races.length, 0);
         if (c.evs.length >= 3 && nr >= 6) { cal = { at: new Date().toISOString(), season: c.season, evs: c.evs.map(e => ({ ...e, races: e.races.map(({ t, ...r }) => r) })) }; fs.mkdirSync('data', { recursive: true }); fs.writeFileSync('data/cal.json', JSON.stringify(cal)); console.log('FIS-Kalender: ' + c.evs.length + ' Events, ' + nr + ' Rennen'); }
