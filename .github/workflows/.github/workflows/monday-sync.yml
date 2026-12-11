@@ -1,0 +1,57 @@
+name: monday-Sync
+# Alle 15 Minuten: FIS-Kalender (SBX, SX, PGS, PSL), monday «RVD Sync FS Speed», «Sport Science Support» (Freestyle)
+# und das Dokument «Gegenhangkamera» holen, verschlüsselt in data/ ablegen.
+# Secrets: MONDAY_TOKEN (monday API-Token), RVD_PASS (Passwort der Seite).
+on:
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+  workflow_dispatch:
+    inputs:
+      fis_test:
+        description: 'Nur testen, speichert nichts: «cal» = FIS-Kalender lesen, oder Dossier-ID eines Events (z. B. 2027-1234-M) = FIS-Resultate'
+        required: false
+        default: ''
+  push:
+    branches: [main]
+    paths: ['scripts/sync-monday.mjs', 'scripts/build-core.mjs', '.github/workflows/monday-sync.yml']
+permissions:
+  contents: write
+concurrency:
+  group: monday-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Schlüssel und Eventdaten
+        if: ${{ !inputs.fis_test }}
+        env:
+          RVD_PASS: ${{ secrets.RVD_PASS }}
+        run: node scripts/build-core.mjs
+      - name: monday und FIS abfragen
+        env:
+          MONDAY_TOKEN: ${{ secrets.MONDAY_TOKEN }}
+          RVD_PASS: ${{ secrets.RVD_PASS }}
+          FIS_TEST: ${{ inputs.fis_test }}
+        run: node scripts/sync-monday.mjs
+      - name: Eventdaten nachführen (neuer FIS-Kalender)
+        if: ${{ !inputs.fis_test }}
+        env:
+          RVD_PASS: ${{ secrets.RVD_PASS }}
+        run: node scripts/build-core.mjs
+      - name: Änderungen speichern
+        if: ${{ !inputs.fis_test }}
+        run: |
+          for f in key.json data monasset; do [ -e "$f" ] && git add -A "$f"; done
+          if ! git diff --cached --quiet; then
+            git config user.name "monday-Sync"
+            git config user.email "actions@users.noreply.github.com"
+            git commit -m "chore: update monday data"
+            git pull --rebase -X theirs || true
+            git push
+          fi
