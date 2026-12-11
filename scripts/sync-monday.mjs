@@ -151,7 +151,14 @@ function parseRows(html) {
 async function fisSync(rvdItems, cal) {
   const today = new Date(), day = d => new Date(d + 'T12:00:00Z'), res = {};
   const secOf = {}; for (const e of (cal && cal.evs) || []) secOf[e.eid] = e.sec;
-  const near = rvdItems.filter(p => {
+  // all events of the FIS calendar (not only those with a monday item), per gender, with race days in the window
+  const cands = [];
+  for (const e of (cal && cal.evs) || []) for (const g of ['M', 'W']) {
+    const ds = e.races.filter(r => (r.g === g || r.g === 'A') && r.d && !r.x).map(r => r.d).sort();
+    if (ds.length) cands.push({ did: cal.season + '-' + e.eid + '-' + g, span: ds[0] + ' - ' + ds[ds.length - 1] });
+  }
+  for (const p of rvdItems) if (p.did && !cands.some(c => c.did === p.did)) cands.push({ did: p.did, span: p.span });
+  const near = cands.filter(p => {
     if (TEST) return p.did === TEST;
     const m = (p.span || '').match(/(\d{4}-\d\d-\d\d)\s*-\s*(\d{4}-\d\d-\d\d)/); if (!m || !/^\d{4}-\d+-[MW]$/.test(p.did || '')) return false;
     return (day(m[1]) - today) / 864e5 <= 2 && (today - day(m[2])) / 864e5 <= 1;
@@ -218,8 +225,11 @@ if (!TEST) {
 // all known events (archive written by build-core.mjs) to link monday items without Dossier-ID
 let EVS = {}; try { EVS = JSON.parse(fs.readFileSync('data/events.json', 'utf8')); } catch (e) {}
 const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+// FIS and monday name some venues differently; every name of a group matches the others (same list as the page)
+const ALIAS = [['innichen', 'san candido', '3 zinnen dolomites'], ['sarajevo', 'jahorina'], ['zhangjiakou', 'secret garden', 'genting']];
+const alias = f => { let t = ' ' + f + ' '; for (const g of ALIAS) if (g.some(w => t.includes(' ' + w + ' '))) t += g.join(' ') + ' '; return t.trim(); };
 function didOf(name, g, a, b) {
-  const nm = ' ' + fold(name) + ' ';
+  const nm = ' ' + alias(fold(name)) + ' ';
   const L = Object.entries(EVS).filter(([, e]) => (!g || e.g === g) && !(e.to < a || e.frm > b) &&
     fold(e.name).split(' ').some(w => w.length >= 3 && !['val', 'des', 'del', 'west', 'tbc', 'mountain', 'san'].includes(w) && nm.includes(' ' + w + ' ')));
   return L.length === 1 ? L[0][0] : '';
