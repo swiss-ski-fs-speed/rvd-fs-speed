@@ -47,7 +47,11 @@ rep('areas', "var TECH=['GS','SL','TP','GSQ','SLQ','TC'], SPEED=['DH','SG','DHT'
   "var TECH=['PGS','PSL','PT'], SPEED=['SBX','SX','SBXT','SXT'];");
 rep('grpOf', 'function grpOf(ev){\n  var t=false,s=false;\n  (ev.races||[]).forEach(function(r){ if(TECH.indexOf(r.disc)>=0) t=true; if(SPEED.indexOf(r.disc)>=0) s=true; });',
   "function grpOf(ev){\n  var t=false,s=false,o={};\n  (ev.races||[]).forEach(function(r){ if(TECH.indexOf(r.disc)>=0) t=true; if(SPEED.indexOf(r.disc)>=0) s=true; var a=fsArea(r.disc); if(a) o[a]=true; });\n  if(o.sbx||o.sx||o.sba) return {t:t,s:s,sbx:!!o.sbx,sx:!!o.sx,sba:!!o.sba};");
-rep('fsArea helper', 'function okUrl(u){', "function fsArea(d){ return /^SBX/.test(d)?'sbx':/^SX/.test(d)?'sx':/^(PGS|PSL|PT)$/.test(d)?'sba':''; }\nfunction okUrl(u){");
+rep('fsArea helper', 'function okUrl(u){', "function fsArea(d){ return /^SBX/.test(d)?'sbx':/^SX/.test(d)?'sx':/^(PGS|PSL|PT)$/.test(d)?'sba':''; }\n" +
+  "/* FS Speed: FIS and monday name some venues differently; every name of a group matches the others */\n" +
+  "var FS_ALIAS=[['innichen','san candido','3 zinnen dolomites'],['sarajevo','jahorina'],['zhangjiakou','secret garden','genting']];\n" +
+  "function fsAlias(f){ var t=' '+f+' '; FS_ALIAS.forEach(function(g){ if(g.some(function(w){ return t.indexOf(' '+w+' ')>=0; })) t+=g.join(' ')+' '; }); return t.trim(); }\nfunction okUrl(u){");
+rep('venue alias in lMatch', "var nm=' '+lfold(name)+' ';\n  var cand=S.events", "var nm=' '+fsAlias(lfold(name))+' ';\n  var cand=S.events");
 rep('filter check', "if(S.grp==='tech'&&!g.t) return false; if(S.grp==='speed'&&!g.s) return false;", 'if(!g[S.grp]) return false;');
 rep('filter buttons', "seg('f-grp','grp',S.grp,[['all','Alle'],['tech','Tech'],['speed','Speed']])",
   "seg('f-grp','grp',S.grp,[['all','Alle'],['sbx','SBX'],['sx','SX'],['sba','SBA']])");
@@ -119,7 +123,7 @@ rep('no date check for general', "if(!s.d) prob.push('Datum fehlt');", "if(!s.d&
 
 // ── Gegenhangkamera (monday doc «Gegenhangkamera», sections «Venues …»): card on the event page ──
 rep('gegenhang card', '/* Disziplinen mit eigener Vorschau-', `/* FS Speed: Gegenhang-Positionen aus dem monday-Dokument «Gegenhangkamera» zum Ort des Events */
-function ghOf(ev){ var n=' '+lfold(ev.name)+' ';
+function ghOf(ev){ var n=' '+fsAlias(lfold(ev.name))+' ';
   return (LIVE.gh||[]).filter(function(x){ var v=lfold(x.v); return v&&(n.indexOf(' '+v+' ')>=0||v.split(' ').some(function(w){ return w.length>=5&&n.indexOf(' '+w+' ')>=0; })); }); }
 function ghMd(md){
   var inl=function(t){ t=h(t);
