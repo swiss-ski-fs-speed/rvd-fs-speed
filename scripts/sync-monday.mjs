@@ -161,7 +161,7 @@ async function fisSync(rvdItems, cal, prevFis) {
   const today = new Date(), day = d => new Date(d + 'T12:00:00Z'), res = {};
   const old = {}; for (const [rid, r] of Object.entries(prevFis || {})) if (!cal || String(r.did || '').startsWith(cal.season + '-')) old[rid] = r;
   const done = new Set(Object.values(old).filter(r => r.kind === 'res' || (r.at && r.d && r.at > r.d)).map(r => r.did));   // results, or fetched after the race day
-  const BACKFILL = 4; let bf = 0;
+  const BACKFILL = 12; let bf = 0;
   const secOf = {}; for (const e of (cal && cal.evs) || []) secOf[e.eid] = e.sec;
   // all events of the FIS calendar (not only those with a monday item), per gender, with race days in the window
   const cands = [];
