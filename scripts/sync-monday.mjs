@@ -148,8 +148,20 @@ function parseRows(html) {
   return rows;
 }
 // Start lists and results around race days (2 days before to 1 day after); only SUI rows and the podium are kept.
-async function fisSync(rvdItems, cal) {
+// previous live data (decrypted), so stored FIS results and Gegenhangkamera positions survive a sync
+function prevLive() {
+  try {
+    const kj = JSON.parse(fs.readFileSync('key.json', 'utf8')), kk = crypto.pbkdf2Sync(PASS, Buffer.from(kj.salt, 'base64'), kj.iter, 32, 'sha256');
+    const b = fs.readFileSync('data/live.enc'), d = crypto.createDecipheriv('aes-256-gcm', kk, b.subarray(0, 12)); d.setAuthTag(b.subarray(b.length - 16));
+    return JSON.parse(Buffer.concat([d.update(b.subarray(12, b.length - 16)), d.final()]).toString());
+  } catch (e) { return {}; }
+}
+
+async function fisSync(rvdItems, cal, prevFis) {
   const today = new Date(), day = d => new Date(d + 'T12:00:00Z'), res = {};
+  const old = {}; for (const [rid, r] of Object.entries(prevFis || {})) if (!cal || String(r.did || '').startsWith(cal.season + '-')) old[rid] = r;
+  const done = new Set(Object.values(old).filter(r => r.kind === 'res' || (r.at && r.d && r.at > r.d)).map(r => r.did));   // results, or fetched after the race day
+  const BACKFILL = 4; let bf = 0;
   const secOf = {}; for (const e of (cal && cal.evs) || []) secOf[e.eid] = e.sec;
   // all events of the FIS calendar (not only those with a monday item), per gender, with race days in the window
   const cands = [];
@@ -161,11 +173,13 @@ async function fisSync(rvdItems, cal) {
   const near = cands.filter(p => {
     if (TEST) return p.did === TEST;
     const m = (p.span || '').match(/(\d{4}-\d\d-\d\d)\s*-\s*(\d{4}-\d\d-\d\d)/); if (!m || !/^\d{4}-\d+-[MW]$/.test(p.did || '')) return false;
-    return (day(m[1]) - today) / 864e5 <= 2 && (today - day(m[2])) / 864e5 <= 1;
+    if ((day(m[1]) - today) / 864e5 <= 2 && (today - day(m[2])) / 864e5 <= 2) return true;
+    // finished event without stored results (e.g. first sync after the race weekend): fetch once, a few per run
+    return day(m[2]) < today && !done.has(p.did) && bf++ < BACKFILL;
   });
-  if (!near.length) { console.log('FIS: keine Events in der Nähe'); return res; }
-  if (!(await robotsOk('/DB/general/'))) { console.log('FIS: robots.txt erlaubt den Abruf nicht'); return res; }
-  for (const p of near) {
+  if (!near.length) { console.log('FIS: keine Events in der Nähe'); return old; }
+  if (!(await robotsOk('/DB/general/'))) { console.log('FIS: robots.txt erlaubt den Abruf nicht'); return old; }
+  for (const p of near) try {
     const [season, eid] = p.did.split('-'), sc = secOf[eid] || 'SB';
     const eh = await (await fetch(`https://www.fis-ski.com/DB/general/event-details.html?sectorcode=${sc}&eventid=${eid}&seasoncode=${season}`, { headers: UA })).text();
     const ids = [...new Set([...eh.matchAll(/raceid=(\d+)/g)].map(x => x[1]))];
@@ -188,12 +202,15 @@ async function fisSync(rvdItems, cal) {
       const kind = rows.length ? (ranked ? 'res' : 'start') : 'none';
       if (kind === 'start') rows.forEach(r => { r.bib = r.bib || r.rk; r.rk = null; });
       const keep = rows.filter(r => r.nat === 'SUI' || (r.rk && r.rk <= 3));
-      res[rid] = { did: p.did, d, g: wantG, disc, kind, n: rows.length, rows: keep, pdf: '' };
+      res[rid] = { did: p.did, d, g: wantG, disc, kind, n: rows.length, rows: keep, pdf: '', at: today.toISOString().slice(0, 10) };
       const msg = ['FIS', p.did, rid, disc, wantG, d, kind, rows.length, 'Zeilen,', keep.filter(r => r.nat === 'SUI').length, 'SUI'].join(' ');
       console.log(TEST ? '::notice title=FIS-Test::' + msg + ' · ' + keep.map(r => (r.rk || '×') + '. ' + r.n + ' ' + r.nat).join(' | ') : msg);
     }
-  }
-  return res;
+  } catch (e) { console.log('FIS ' + p.did + ' übersprungen: ' + String(e).slice(0, 120)); }
+  // keep what was fetched before; a new fetch wins unless it lost an existing result
+  const all = { ...old };
+  for (const [rid, r] of Object.entries(res)) if (!(old[rid] && old[rid].kind === 'res' && r.kind !== 'res')) all[rid] = r;
+  return all;
 }
 
 // ── FIS calendar (data/cal.json), at most once per 20 h; race days every run ──
@@ -292,15 +309,9 @@ async function ghDoc() {
 const out = { tech: { items: [] } };
 out.einsatz = { items: (await board(EINSATZ, ['zeitleiste', 'dup__of_responsible__1', 'personen__1', 'dup__of_sport__1', 'sport', 'disziplin__1', 'label', 'status'])).filter(it => it.column_values.sport === 'Freestyle') };
 out.rvd = { items: await rvdBoard() };
+const PREV = prevLive();
 out.gh = await ghDoc().catch(e => { console.log('::warning title=Gegenhangkamera::Dokument nicht gelesen: ' + String(e).slice(0, 200)); return null; });
-if (!out.gh) {   // doc not readable this time: keep the positions from the last sync (decrypt previous live.enc)
-  out.gh = [];
-  try {
-    const kj = JSON.parse(fs.readFileSync('key.json', 'utf8')), kk = crypto.pbkdf2Sync(PASS, Buffer.from(kj.salt, 'base64'), kj.iter, 32, 'sha256');
-    const b = fs.readFileSync('data/live.enc'), d = crypto.createDecipheriv('aes-256-gcm', kk, b.subarray(0, 12)); d.setAuthTag(b.subarray(b.length - 16));
-    out.gh = JSON.parse(Buffer.concat([d.update(b.subarray(12, b.length - 16)), d.final()]).toString()).gh || [];
-  } catch (e) {}
-}
+if (!out.gh) out.gh = PREV.gh || [];   // doc not readable this time: keep the positions from the last sync
 // Vimeo: may the video be embedded on this page?
 {
   const L = []; for (const p of out.rvd.items) for (const s of p.sub) { const u = s.link && s.link.u; if (u && /vimeo\.com\/(?:video\/)?\d+/.test(u)) L.push(s); }
@@ -312,7 +323,7 @@ if (!out.gh) {   // doc not readable this time: keep the positions from the last
 // Files: monday download links expire after an hour → fetch once, store encrypted in monasset/
 const MAXA = 40 * 1024 * 1024, assets = [];
 for (const p of out.rvd.items) for (const s of p.sub) for (const f of s.files) { f.dup = false; f.ok = f.size <= MAXA && !!f.ext; if (f.ok) assets.push({ ...f }); delete f.url; }
-out.fis = await fisSync(out.rvd.items, cal).catch(e => { console.log('FIS übersprungen:', String(e).slice(0, 120)); return {}; });
+out.fis = await fisSync(out.rvd.items, cal, PREV.fis).catch(e => { console.log('FIS übersprungen:', String(e).slice(0, 120)); return PREV.fis || {}; });
 if (TEST) { console.log('FIS-Test beendet, nichts gespeichert'); process.exit(0); }
 
 const body = JSON.stringify(out), hash = crypto.createHash('sha256').update(body).digest('hex');
