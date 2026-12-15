@@ -159,7 +159,7 @@ function prevLive() {
 
 async function fisSync(rvdItems, cal, prevFis) {
   const today = new Date(), day = d => new Date(d + 'T12:00:00Z'), res = {};
-  const old = {}; for (const [rid, r] of Object.entries(prevFis || {})) if (!cal || String(r.did || '').startsWith(cal.season + '-')) old[rid] = r;
+  const old = { ...(prevFis || {}) };   // results are kept for good (all seasons), never dropped
   const done = new Set(Object.values(old).filter(r => r.kind === 'res' || (r.at && r.d && r.at > r.d)).map(r => r.did));   // results, or fetched after the race day
   const BACKFILL = 12; let bf = 0;
   const secOf = {}; for (const e of (cal && cal.evs) || []) secOf[e.eid] = e.sec;
@@ -310,6 +310,8 @@ const out = { tech: { items: [] } };
 out.einsatz = { items: (await board(EINSATZ, ['zeitleiste', 'dup__of_responsible__1', 'personen__1', 'dup__of_sport__1', 'sport', 'disziplin__1', 'label', 'status'])).filter(it => it.column_values.sport === 'Freestyle') };
 out.rvd = { items: await rvdBoard() };
 const PREV = prevLive();
+// stored results must never be lost: if the previous data exist but cannot be read, write nothing
+if (fs.existsSync('data/live.enc') && !PREV.at) { console.log('::error title=Live-Daten::data/live.enc nicht lesbar (Passwort geändert?) – nichts überschrieben, damit gespeicherte Resultate erhalten bleiben'); process.exit(1); }
 out.gh = await ghDoc().catch(e => { console.log('::warning title=Gegenhangkamera::Dokument nicht gelesen: ' + String(e).slice(0, 200)); return null; });
 if (!out.gh) out.gh = PREV.gh || [];   // doc not readable this time: keep the positions from the last sync
 // Vimeo: may the video be embedded on this page?
