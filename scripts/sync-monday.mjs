@@ -232,12 +232,22 @@ async function fisSync(rvdItems, cals, RES) {
   } catch (e) { console.log('FIS ' + p.did + ' übersprungen: ' + String(e).slice(0, 120)); }
   console.log('FIS-Archiv: ' + nNew + ' Rennen neu, ' + Object.keys(RES.races).length + ' gesamt');
 }
+// result time of a row from its cells: rank, bib, FIS code, name, year, result, and in finals FIS points and WC points
+// (reading by position, so FIS points are not taken for a time when a starter has none)
+function rowTime(x, q, hasPts) {
+  const c = x.c; if (!c) return x.t || '';
+  const i = c.indexOf(x.n); if (i < 0) return '';
+  const t = c.slice(i + 1); if (t.length && /^\d{4}$/.test(t[0])) t.shift();
+  if (!q && hasPts) { if (t.length && /^\d+$/.test(t[t.length - 1])) t.pop(); if (t.length && /^\d+\.\d\d$/.test(t[t.length - 1])) t.pop(); }
+  return t[0] && /^(\d+:)?\d{1,2}\.\d\d$/.test(t[0]) ? t[0] : '';
+}
 // light copy for the event pages (data/live.enc): this season, SUI rows and the podium
 function fisLight(RES) {
   const o = {};
   for (const [rid, r] of Object.entries(RES.races)) {
     if (!String(r.did).startsWith(SEASON + '-')) continue;
-    o[rid] = { did: r.did, d: r.d, g: r.g, disc: r.disc, q: r.q, kind: r.kind, n: r.n, pdf: '', rows: r.rows.filter(x => x.nat === 'SUI' || (x.rk && x.rk <= 3)).map(({ c, ...x }) => x) };
+    const hasPts = !r.q && r.rows.some(x => { const c = x.c || [], i = c.indexOf(x.n); return i >= 0 && c.length - i - 1 >= 3; });
+    o[rid] = { did: r.did, d: r.d, g: r.g, disc: r.disc, q: r.q, kind: r.kind, n: r.n, pdf: '', rows: r.rows.filter(x => x.nat === 'SUI' || (x.rk && x.rk <= 3)).map(({ c, ...x }) => ({ ...x, t: rowTime({ ...x, c }, r.q, hasPts) })) };
   }
   return o;
 }
