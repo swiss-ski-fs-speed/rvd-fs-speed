@@ -8,6 +8,7 @@
 // Secrets: MONDAY_TOKEN, RVD_PASS.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 
 const TOKEN = process.env.MONDAY_TOKEN, PASS = process.env.RVD_PASS;
 if (!TOKEN || !PASS) { console.log('Secrets MONDAY_TOKEN und RVD_PASS fehlen noch – Abgleich übersprungen.'); process.exit(0); }
@@ -100,8 +101,9 @@ async function calEvent(eid, season, sec) {
   }
   return { eid: +eid, sec: sec.sec, place, nat, races };
 }
-async function calSync(test) {
-  const now = new Date(), season = now.getUTCMonth() >= 6 ? now.getUTCFullYear() + 1 : now.getUTCFullYear(), evs = [];
+const SEASON = (() => { const n = new Date(); return n.getUTCMonth() >= 6 ? n.getUTCFullYear() + 1 : n.getUTCFullYear(); })();
+async function calSync(test, season = SEASON) {
+  const evs = [];
   const calIds = async (sec, cat, dc) => {
     const html = await (await fetch(`https://www.fis-ski.com/DB/${sec.path}/calendar-results.html?eventselection=&place=&sectorcode=${sec.sec}&seasoncode=${season}&categorycode=${cat}&disciplinecode=${dc}&gendercode=&racedate=&racecodex=&nationcode=&seasonmonth=X-${season}&saveselection=-1&seasonselection=`, { headers: UA })).text();
     return [...new Set([...html.matchAll(/eventid=(\d+)/g)].map(x => x[1]))];
@@ -143,11 +145,16 @@ function parseRows(html) {
     const times = nums.filter(t => /^(\d+:)?\d{1,2}\.\d\d$/.test(t));
     const diff = nums.find(t => /^\+\d/.test(t)) || '';
     const bc = cells.find(c => /justify-center/.test(c.c) && /^\d{1,3}$/.test(c.t));
-    rows.push({ n: name, nat, rk, t: times[times.length - 1] || '', diff, bib: bc ? +bc.t : /^\d{1,3}$/.test(nums[1] || '') ? +nums[1] : null });
+    rows.push({ n: name, nat, rk, t: times[times.length - 1] || '', diff, bib: bc ? +bc.t : /^\d{1,3}$/.test(nums[1] || '') ? +nums[1] : null, c: nums });
   }
   return rows;
 }
-// Start lists and results around race days (2 days before to 1 day after); only SUI rows and the podium are kept.
+// column labels of the results table (text before the first row)
+function headCells(html) {
+  const i = html.search(/<a[^>]*class="[^"]*table-row/); if (i < 0) return [];
+  const h = html.slice(Math.max(0, i - 6000), i), j = h.lastIndexOf('table__head');
+  return j < 0 ? [] : [...h.slice(j).matchAll(/<div[^>]*>([^<]+)<\/div>/g)].map(x => ent(x[1]).trim()).filter(Boolean).slice(0, 30);
+}
 // previous live data (decrypted), so stored FIS results and Gegenhangkamera positions survive a sync
 function prevLive() {
   try {
@@ -157,30 +164,45 @@ function prevLive() {
   } catch (e) { return {}; }
 }
 
-async function fisSync(rvdItems, cal, prevFis) {
-  const today = new Date(), day = d => new Date(d + 'T12:00:00Z'), res = {};
-  const old = { ...(prevFis || {}) };   // results are kept for good (all seasons), never dropped
-  const done = new Set(Object.values(old).filter(r => r.kind === 'res' || (r.at && r.d && r.at > r.d)).map(r => r.did));   // results, or fetched after the race day
-  const BACKFILL = 12; let bf = 0;
-  const secOf = {}; for (const e of (cal && cal.evs) || []) secOf[e.eid] = e.sec;
-  // all events of the FIS calendar (not only those with a monday item), per gender, with race days in the window
+// Full results archive (data/res.gz.enc, encrypted): every race with the whole field, kept for good.
+// { v, ev: { '<season>-<eid>': {season, eid, sec, place, nat, cat} }, races: { rid: {did, d, g, disc, q, kind, ti, hd, n, rows, at} } }
+const RES_V = 2;
+function readRes() {
+  try {
+    const kj = JSON.parse(fs.readFileSync('key.json', 'utf8')), kk = crypto.pbkdf2Sync(PASS, Buffer.from(kj.salt, 'base64'), kj.iter, 32, 'sha256');
+    const b = fs.readFileSync('data/res.gz.enc'), d = crypto.createDecipheriv('aes-256-gcm', kk, b.subarray(0, 12)); d.setAuthTag(b.subarray(b.length - 16));
+    return JSON.parse(zlib.gunzipSync(Buffer.concat([d.update(b.subarray(12, b.length - 16)), d.final()])).toString());
+  } catch (e) { return null; }
+}
+async function fisSync(rvdItems, cals, RES) {
+  const today = new Date(), day = d => new Date(d + 'T12:00:00Z'), tday = today.toISOString().slice(0, 10);
+  const done = new Set(Object.values(RES.races).filter(r => r.v === RES_V && (r.kind === 'res' || (r.at && r.d && r.at > r.d))).map(r => r.did));   // results, or fetched after the race day
+  const BACKFILL = 14; let bf = 0;
+  const secOf = {};
+  // all events of the FIS calendars (this season and the archive seasons), per gender
   const cands = [];
-  for (const e of (cal && cal.evs) || []) for (const g of ['M', 'W']) {
-    const ds = e.races.filter(r => (r.g === g || r.g === 'A') && r.d && !r.x).map(r => r.d).sort();
-    if (ds.length) cands.push({ did: cal.season + '-' + e.eid + '-' + g, span: ds[0] + ' - ' + ds[ds.length - 1] });
+  for (const cal of cals) for (const e of cal.evs || []) {
+    secOf[cal.season + '-' + e.eid] = e.sec;
+    RES.ev[cal.season + '-' + e.eid] = { season: cal.season, eid: e.eid, sec: e.sec, place: e.place, nat: e.nat, cat: e.cat };
+    for (const g of ['M', 'W']) {
+      const ds = e.races.filter(r => (r.g === g || r.g === 'A') && r.d && !r.x).map(r => r.d).sort();
+      if (ds.length) cands.push({ did: cal.season + '-' + e.eid + '-' + g, span: ds[0] + ' - ' + ds[ds.length - 1], end: ds[ds.length - 1] });
+    }
   }
-  for (const p of rvdItems) if (p.did && !cands.some(c => c.did === p.did)) cands.push({ did: p.did, span: p.span });
+  for (const p of rvdItems) if (p.did && !cands.some(c => c.did === p.did)) cands.push({ did: p.did, span: p.span, end: (p.span || '').slice(-10) });
+  cands.sort((a, b) => (b.end || '').localeCompare(a.end || ''));   // most recent first
   const near = cands.filter(p => {
     if (TEST) return p.did === TEST;
     const m = (p.span || '').match(/(\d{4}-\d\d-\d\d)\s*-\s*(\d{4}-\d\d-\d\d)/); if (!m || !/^\d{4}-\d+-[MW]$/.test(p.did || '')) return false;
     if ((day(m[1]) - today) / 864e5 <= 2 && (today - day(m[2])) / 864e5 <= 2) return true;
-    // finished event without stored results (e.g. first sync after the race weekend): fetch once, a few per run
+    // finished event without stored results: fetch once, a few per run (archive fills up over several runs)
     return day(m[2]) < today && !done.has(p.did) && bf++ < BACKFILL;
   });
-  if (!near.length) { console.log('FIS: keine Events in der Nähe'); return old; }
-  if (!(await robotsOk('/DB/general/'))) { console.log('FIS: robots.txt erlaubt den Abruf nicht'); return old; }
+  if (!near.length) { console.log('FIS: keine Events in der Nähe'); return; }
+  if (!(await robotsOk('/DB/general/'))) { console.log('FIS: robots.txt erlaubt den Abruf nicht'); return; }
+  let nNew = 0;
   for (const p of near) try {
-    const [season, eid] = p.did.split('-'), sc = secOf[eid] || 'SB';
+    const [season, eid] = p.did.split('-'), sc = secOf[season + '-' + eid] || 'SB';
     const eh = await (await fetch(`https://www.fis-ski.com/DB/general/event-details.html?sectorcode=${sc}&eventid=${eid}&seasoncode=${season}`, { headers: UA })).text();
     const ids = [...new Set([...eh.matchAll(/raceid=(\d+)/g)].map(x => x[1]))];
     const rowInfo = rid => [...eh.matchAll(new RegExp('<a[^>]*raceid=' + rid + '[^0-9][^>]*>([\\s\\S]*?)</a>', 'g'))].map(x => strip(x[1])).filter(Boolean).join(' ');
@@ -197,20 +219,27 @@ async function fisSync(rvdItems, cal, prevFis) {
       const d = dm[1] || '';
       const rows = parseRows(html);
       // cross/parallel results often have no times: ranked rows on a past race day count as results
-      const past = d && d < today.toISOString().slice(0, 10);
-      const ranked = rows.some(r => r.rk) && (rows.some(r => r.t) || (past && !/start\s*list/i.test(strip(html).slice(0, 4000))));
+      const ranked = rows.some(r => r.rk) && (rows.some(r => r.t) || (d && d < tday && !/start\s*list/i.test(strip(html).slice(0, 4000))));
       const kind = rows.length ? (ranked ? 'res' : 'start') : 'none';
       if (kind === 'start') rows.forEach(r => { r.bib = r.bib || r.rk; r.rk = null; });
-      const keep = rows.filter(r => r.nat === 'SUI' || (r.rk && r.rk <= 3));
-      res[rid] = { did: p.did, d, g: wantG, disc, kind, n: rows.length, rows: keep, pdf: '', at: today.toISOString().slice(0, 10) };
-      const msg = ['FIS', p.did, rid, disc, wantG, d, kind, rows.length, 'Zeilen,', keep.filter(r => r.nat === 'SUI').length, 'SUI'].join(' ');
-      console.log(TEST ? '::notice title=FIS-Test::' + msg + ' · ' + keep.map(r => (r.rk || '×') + '. ' + r.n + ' ' + r.nat).join(' | ') : msg);
+      const prev = RES.races[rid];
+      if (prev && prev.kind === 'res' && kind !== 'res') continue;   // never replace a result by less
+      const ti = strip((html.match(/<h1[\s\S]*?<\/h1>/) || [''])[0]) + ' · ' + info;
+      RES.races[rid] = { v: RES_V, did: p.did, d, g: wantG, disc, q: /Qualif/i.test(info) ? 1 : 0, kind, ti: ti.slice(0, 200), hd: headCells(html), n: rows.length, rows, at: tday };
+      nNew++;
+      console.log(['FIS', p.did, rid, disc, wantG, d, kind, rows.length, 'Zeilen'].join(' ') + (TEST ? ' · ' + JSON.stringify({ hd: RES.races[rid].hd, r1: rows[0], ti }).slice(0, 1500) : ''));
     }
   } catch (e) { console.log('FIS ' + p.did + ' übersprungen: ' + String(e).slice(0, 120)); }
-  // keep what was fetched before; a new fetch wins unless it lost an existing result
-  const all = { ...old };
-  for (const [rid, r] of Object.entries(res)) if (!(old[rid] && old[rid].kind === 'res' && r.kind !== 'res')) all[rid] = r;
-  return all;
+  console.log('FIS-Archiv: ' + nNew + ' Rennen neu, ' + Object.keys(RES.races).length + ' gesamt');
+}
+// light copy for the event pages (data/live.enc): this season, SUI rows and the podium
+function fisLight(RES) {
+  const o = {};
+  for (const [rid, r] of Object.entries(RES.races)) {
+    if (!String(r.did).startsWith(SEASON + '-')) continue;
+    o[rid] = { did: r.did, d: r.d, g: r.g, disc: r.disc, q: r.q, kind: r.kind, n: r.n, pdf: '', rows: r.rows.filter(x => x.nat === 'SUI' || (x.rk && x.rk <= 3)).map(({ c, ...x }) => x) };
+  }
+  return o;
 }
 
 // ── FIS calendar (data/cal.json), at most once per 20 h; race days every run ──
@@ -238,6 +267,21 @@ if (!TEST) {
       if (ch) { cal.atx = new Date().toISOString(); fs.writeFileSync('data/cal.json', JSON.stringify(cal)); console.log('FIS-Kalender Renntage: ' + ch + ' Änderungen'); }
     }
   } catch (e) { console.log('FIS-Kalender übersprungen: ' + String(e).slice(0, 160)); }
+}
+// archive calendars (past seasons, read once): data/cal-<season>.json
+const ARCH = [SEASON - 1, SEASON - 2, SEASON - 3], cals = cal ? [cal] : [];
+for (const se of ARCH) {
+  const f = 'data/cal-' + se + '.json';
+  if (fs.existsSync(f)) { try { cals.push(JSON.parse(fs.readFileSync(f, 'utf8'))); } catch (e) {} continue; }
+  if (TEST || cals.fetched) continue;
+  cals.fetched = true;   // at most one archive season per run
+  try {
+    if (await robotsOk('/DB/')) {
+      const c = await calSync(false, se);
+      if (c.evs.length >= 3) { const a = { at: new Date().toISOString(), season: se, evs: c.evs.map(e => ({ ...e, races: e.races.map(({ t, ...r }) => r) })) }; fs.writeFileSync(f, JSON.stringify(a)); cals.push(a); console.log('FIS-Archivkalender ' + se + ': ' + c.evs.length + ' Events'); }
+      else console.log('::warning title=FIS-Archiv::Saison ' + se + ' – zu wenig gefunden (' + c.evs.length + ')');
+    }
+  } catch (e) { console.log('FIS-Archivkalender ' + se + ' übersprungen: ' + String(e).slice(0, 120)); }
 }
 // all known events (archive written by build-core.mjs) to link monday items without Dossier-ID
 let EVS = {}; try { EVS = JSON.parse(fs.readFileSync('data/events.json', 'utf8')); } catch (e) {}
@@ -325,9 +369,26 @@ if (!out.gh) out.gh = PREV.gh || [];   // doc not readable this time: keep the p
 // Files: monday download links expire after an hour → fetch once, store encrypted in monasset/
 const MAXA = 40 * 1024 * 1024, assets = [];
 for (const p of out.rvd.items) for (const s of p.sub) for (const f of s.files) { f.dup = false; f.ok = f.size <= MAXA && !!f.ext; if (f.ok) assets.push({ ...f }); delete f.url; }
-out.fis = await fisSync(out.rvd.items, cal, PREV.fis).catch(e => { console.log('FIS übersprungen:', String(e).slice(0, 120)); return PREV.fis || {}; });
+// results archive; on first run seeded from the light results in live.enc
+const RES = readRes() || { v: RES_V, ev: {}, races: {} };
+if (fs.existsSync('data/res.gz.enc') && !RES.at) { console.log('::error title=FIS-Archiv::data/res.gz.enc nicht lesbar – nichts überschrieben'); process.exit(1); }
+for (const [rid, r] of Object.entries(PREV.fis || {})) if (!RES.races[rid]) RES.races[rid] = { ...r, v: 1 };
+await fisSync(out.rvd.items, cals, RES).catch(e => console.log('FIS übersprungen:', String(e).slice(0, 120)));
+out.fis = fisLight(RES);
 if (TEST) { console.log('FIS-Test beendet, nichts gespeichert'); process.exit(0); }
 
+{ // results archive: written when it changed
+  const { at, ...core } = RES, rb = JSON.stringify(core), rh = crypto.createHash('sha256').update(rb).digest('hex');
+  if (!fs.existsSync('data/res.sha') || fs.readFileSync('data/res.sha', 'utf8').trim() !== rh) {
+    const kj = JSON.parse(fs.readFileSync('key.json', 'utf8')), kk = crypto.pbkdf2Sync(PASS, Buffer.from(kj.salt, 'base64'), kj.iter, 32, 'sha256');
+    const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', kk, iv);
+    const z = zlib.gzipSync(Buffer.from(JSON.stringify({ ...core, at: Date.now() })), { level: 9 });
+    fs.mkdirSync('data', { recursive: true });
+    fs.writeFileSync('data/res.gz.enc', Buffer.concat([iv, c.update(z), c.final(), c.getAuthTag()]));
+    fs.writeFileSync('data/res.sha', rh + '\n');
+    console.log('FIS-Archiv gespeichert: ' + Object.keys(core.races).length + ' Rennen, ' + Math.round(z.length / 1024) + ' kB');
+  }
+}
 const body = JSON.stringify(out), hash = crypto.createHash('sha256').update(body).digest('hex');
 if (fs.existsSync('data/live.sha') && fs.readFileSync('data/live.sha', 'utf8').trim() === hash) { console.log('unverändert'); process.exit(0); }
 const key = JSON.parse(fs.readFileSync('key.json', 'utf8'));
